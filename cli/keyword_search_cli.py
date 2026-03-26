@@ -4,8 +4,10 @@ import argparse
 from pathlib import Path
 import json
 import string
+
 from nltk.stem import PorterStemmer
 
+from lib.keyword_search import InvertedIndex
 
 DATA_PATH = Path("data")
 BIO_DATA_PATH = DATA_PATH / "templated_bios.jsonl"
@@ -34,27 +36,57 @@ def main() -> None:
     search_parser = subparsers.add_parser("search", help="Search lore using BM25")
     search_parser.add_argument("query", type=str, help="Search query")
 
+    build_parser = subparsers.add_parser("build", help="Build the inverted index")
+
+    tf_parser = subparsers.add_parser("tf", help="Calculate term frequency")
+    tf_parser.add_argument("doc_id", type=str, help="Document ID")
+    tf_parser.add_argument("term", type=str, help="Term")
+
+    idf_parser = subparsers.add_parser("idf", help="Calculate inverse document frequency")
+    idf_parser.add_argument("term", type=str, help="Term")
+
+    tfidf_parser = subparsers.add_parser("tfidf", help="Calculate TF-IDF")
+    tfidf_parser.add_argument("doc_id", type=str, help="Document ID")
+    tfidf_parser.add_argument("term", type=str, help="Term")
+
     args = parser.parse_args()
     punctuation_trans = str.maketrans("", "", string.punctuation)
 
     match args.command:
         case "search":
+            index = InvertedIndex()
+            index.load()
             print(f"Searching for: {args.query}")
             preprocessed_query_tokens = args.query.lower().translate(punctuation_trans).strip().split()
             query_tokens = [stemmer.stem(token) for token in preprocessed_query_tokens if token not in stopwords]
-            index = 0
-            for bio in bios:
-                preprocessed_information_tokens = bio["information"].lower().translate(punctuation_trans).strip().split()
-                information_tokens = [stemmer.stem(token) for token in preprocessed_information_tokens if token not in stopwords]
-                if any(query_token in information_tokens for query_token in query_tokens):
-                    print(f"{index}: bio - {bio['name']}")
-                    index += 1
-            for story in stories:
-                preprocessed_information_tokens = story["information"].lower().translate(punctuation_trans).strip().split()
-                information_tokens = [stemmer.stem(token) for token in preprocessed_information_tokens if token not in stopwords]
-                if any(query_token in information_tokens for query_token in query_tokens):
-                    print(f"{index}: story - {story['title']}")
-                    index += 1
+            doc_ids = set()
+            for query_token in query_tokens:
+                doc_ids.update(index.get_documents(query_token))
+            sorted_doc_ids = sorted(list(doc_ids))
+            for idx, doc_id in enumerate(sorted_doc_ids):
+                print(f"{idx}: {doc_id}")
+            
+        case "build":
+            index = InvertedIndex()
+            index.build()
+            index.save()
+
+        case "tf":
+            index = InvertedIndex()
+            index.load()
+            print(f"Term frequency for {args.doc_id} and {args.term}: {index.get_tf(args.doc_id, args.term):.2f}")
+        
+        case "idf":
+            index = InvertedIndex()
+            index.load()
+            print(f"Inverse document frequency for {args.term}: {index.get_idf(args.term):.2f}")
+
+        case "tfidf":
+            index = InvertedIndex()
+            index.load()
+            tfidf = index.get_tfidf(args.doc_id, args.term)
+            print(f"TF-IDF for {args.doc_id} and {args.term}: {tfidf:.2f}")
+
         case _:
             parser.print_help()
 
