@@ -49,6 +49,17 @@ def main() -> None:
     tfidf_parser.add_argument("doc_id", type=str, help="Document ID")
     tfidf_parser.add_argument("term", type=str, help="Term")
 
+    bm25_tf_parser = subparsers.add_parser("bm25_tf", help="Calculate BM25 term frequency")
+    bm25_tf_parser.add_argument("doc_id", type=str, help="Document ID")
+    bm25_tf_parser.add_argument("term", type=str, help="Term")
+
+    bm25_idf_parser = subparsers.add_parser("bm25_idf", help="Calculate BM25 inverse document frequency")
+    bm25_idf_parser.add_argument("term", type=str, help="Term")
+
+    bm25_parser = subparsers.add_parser("bm25_search", help="Calculate BM25 score")
+    bm25_parser.add_argument("query", type=str, help="Search query")
+    bm25_parser.add_argument("--limit", type=int, default=5, help="Limit the number of results")
+
     args = parser.parse_args()
     punctuation_trans = str.maketrans("", "", string.punctuation)
 
@@ -86,6 +97,23 @@ def main() -> None:
             index.load()
             tfidf = index.get_tfidf(args.doc_id, args.term)
             print(f"TF-IDF for {args.doc_id} and {args.term}: {tfidf:.2f}")
+
+        case "bm25_idf":
+            index = InvertedIndex()
+            index.load()
+            print(f"BM25 inverse document frequency for {args.term}: {index.get_bm25_idf(args.term):.2f}")
+
+        case "bm25_tf":
+            index = InvertedIndex()
+            index.load()
+            print(f"BM25 term frequency for {args.doc_id} and {args.term}: {index.get_bm25_tf(args.doc_id, args.term):.2f}")
+
+        case "bm25_search":
+            index = InvertedIndex()
+            index.load()
+            docs = index.bm25_search(args.query, args.limit)
+            for doc_id, doc, score in docs:
+                print(f"({doc_id}) Score: {score:.2f} - {doc[:50]}...")
 
         case _:
             parser.print_help()

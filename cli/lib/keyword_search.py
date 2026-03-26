@@ -13,11 +13,14 @@ DATA_PATH = Path("data")
 BIO_DATA_PATH = DATA_PATH / "templated_bios.jsonl"
 STORIES_DATA_PATH = DATA_PATH / "templated_stories.jsonl"
 STOPWORDS_PATH = DATA_PATH / "stopwords.txt"
+BM25_K1 = 1.5
+BM25_B = 0.75
 
 class InvertedIndex:
     index: dict[str, set[str]] = {}
     docmap: dict[str, str] = {}
     term_frequencies: dict[str, Counter] = {}
+    doc_lengths: dict[str, int] = {}
 
     def __init__(self) -> None:
         self.stopwords = _load_stopwords(STOPWORDS_PATH)
@@ -32,6 +35,12 @@ class InvertedIndex:
             self.index.setdefault(token, set()).add(doc_id)
         self.term_frequencies.setdefault(doc_id, Counter()).update(tokens)
         self.docmap[doc_id] = text
+        self.doc_lengths[doc_id] = len(tokens)
+
+    def __get_avg_doc_length(self):
+        if len(self.doc_lengths) == 0:
+            return 0
+        return sum(self.doc_lengths.values()) / len(self.doc_lengths)
 
     def get_tf(self, doc_id, term):
         if not isinstance(term, str):
@@ -55,6 +64,40 @@ class InvertedIndex:
         # print(f"TF: {tf}, IDF: {idf}")
         return tf * idf
 
+    def get_bm25_tf(self, doc_id, term, k1=BM25_K1, b=BM25_B):
+        tf = self.get_tf(doc_id, term)
+        length_norm = 1 - b + b * (self.doc_lengths[doc_id] / self.__get_avg_doc_length())
+        bm25_tf = (tf * (k1 + 1)) / (tf + k1 * length_norm)
+        return bm25_tf
+
+    def get_bm25_idf(self, term):
+        if not isinstance(term, str):
+            raise ValueError("term must be a single string")
+        if term not in self.index:
+            return 0
+        
+        df = len(self.index[term])
+        N = len(self.docmap)
+        bm25_idf = math.log((N - df + 0.5) / (df + 0.5) + 1)
+        return bm25_idf
+
+    def get_bm25(self, doc_id, term):
+        bm25_tf = self.get_bm25_tf(doc_id, term)
+        bm25_idf = self.get_bm25_idf(term)
+        return bm25_tf * bm25_idf
+
+    def bm25_search(self, query, limit):
+        preprocessed_query_tokens = query.lower().translate(self.punctuation_trans).strip().split()
+        query_tokens = [self.stemmer.stem(token) for token in preprocessed_query_tokens if token not in self.stopwords]
+        scores = {}
+        for query_token in query_tokens:
+            for doc_id in self.index.get(query_token, set()):
+                scores[doc_id] = scores.get(doc_id, 0) + self.get_bm25(doc_id, query_token)
+        docs = []
+        for doc_id, score in sorted(scores.items(), key=lambda x: x[1], reverse=True)[:limit]:
+            docs.append((doc_id, self.docmap[doc_id], score))
+        return docs
+
     def get_documents(self, term):
         doc_ids = self.index.get(term, set())
         return sorted(list(doc_ids))
@@ -75,6 +118,8 @@ class InvertedIndex:
             pickle.dump(self.docmap, f)
         with open(CACHE_PATH / "term_frequencies.pkl", "wb") as f:
             pickle.dump(self.term_frequencies, f)
+        with open(CACHE_PATH / "doc_lengths.pkl", "wb") as f:
+            pickle.dump(self.doc_lengths, f)
 
     def load(self) -> None:
         os.makedirs(CACHE_PATH, exist_ok=True)
@@ -85,6 +130,8 @@ class InvertedIndex:
                 self.docmap = pickle.load(f)
             with open(CACHE_PATH / "term_frequencies.pkl", "rb") as f:
                 self.term_frequencies = pickle.load(f)
+            with open(CACHE_PATH / "doc_lengths.pkl", "rb") as f:
+                self.doc_lengths = pickle.load(f)
         except FileNotFoundError:
             print("Inverted index not found. Please build the index first.")
             exit(1)
