@@ -3,7 +3,7 @@
 import argparse
 
 from lib.semantic_search import verify_model, embed_text, \
-    verify_embeddings, embed_query_text, SemanticSearch
+    verify_embeddings, embed_query_text, SemanticSearch, ChunkedSemanticSearch
 
 
 def main():
@@ -26,6 +26,17 @@ def main():
 
     build_parser = subparsers.add_parser("build", help="Build the embeddings")
 
+    chunk_parser = subparsers.add_parser("chunk", help="Chunk the documents")
+    chunk_parser.add_argument("text", type=str, help="Text to chunk")
+    chunk_parser.add_argument("--chunk-size", type=int, default=200, help="Chunk size")
+    chunk_parser.add_argument("--overlap", type=int, default=50, help="Overlap size")
+
+    embed_chunks = subparsers.add_parser("embed_chunks", help="Embed the chunks")
+
+    search_chunked = subparsers.add_parser("search_chunked", help="Search the chunked embeddings")
+    search_chunked.add_argument("query", type=str, help="Query text to search")
+    search_chunked.add_argument("--limit", type=int, default=5, help="Number of results to return")
+
     args = parser.parse_args()
 
     match args.command:
@@ -42,6 +53,31 @@ def main():
             semantic_search.build()
             semantic_search.save()
             print("Embeddings built and saved")
+
+        case "chunk":
+            words = args.text.split(" ")
+            chunks = []
+            for i in range(0, len(words), args.chunk_size):
+                if i > args.overlap:
+                    chunks.append(" ".join(words[i-args.overlap:i+args.chunk_size]))
+                else:
+                    chunks.append(" ".join(words[i:i+args.chunk_size]))
+            for chunk in chunks:
+                print(chunk)
+                print("-" * 100)
+
+        case "embed_chunks":
+            chunked_semantic_search = ChunkedSemanticSearch()
+            chunked_semantic_search.build()
+            print(f"Generated {len(chunked_semantic_search.chunk_embeddings)} chunked embeddings")
+        
+        case "search_chunked":
+            chunked_semantic_search = ChunkedSemanticSearch()
+            chunked_semantic_search.build()
+            results = chunked_semantic_search.search_chunks(args.query, args.limit)
+            for result in results:
+                print("-" * 100)
+                print(f"Document: {result['id']}, Similarity: {result['score']}, Content: {result['document']}")
 
         case "verify":
             verify_model()

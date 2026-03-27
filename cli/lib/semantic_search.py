@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 import pickle
 import os
+import re
 
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -15,8 +16,8 @@ class SemanticSearch:
     embeddings: dict[str, np.ndarray] = {}
     documents: list[dict] = []
     document_map: dict[str, dict] = {}
-    def __init__(self) -> None:
-        self.model = SentenceTransformer("all-MiniLM-L6-v2")
+    def __init__(self, model_name = "all-MiniLM-L6-v2") -> None:
+        self.model = SentenceTransformer(model_name)
 
     def search(self, query, limit):
         if not self.embeddings:
@@ -94,6 +95,105 @@ class SemanticSearch:
             exit(1)
         except Exception as e:
             raise Exception(f"Failed to load embeddings: {e}")
+
+
+class ChunkedSemanticSearch(SemanticSearch):
+
+    def __init__(self, model_name = "all-MiniLM-L6-v2") -> None:
+        super().__init__(model_name)
+        self.chunk_embeddings = None
+        self.chunk_metadata = None
+
+    def build_chunk_embeddings(self, documents):
+        chunk_size = 4
+        overlap = 1
+        all_chunks: list[str] = []
+        chunk_metadata: list[dict] = []
+        self.documents = documents
+        for document in documents:
+            self.document_map[document["id"]] = document
+            if document["content"].strip() == "":
+                continue
+
+            local_chunks: list[str] = []
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", document["content"].strip()) if s.strip()]
+            for i in range(0, len(sentences), chunk_size):
+                if i > overlap:
+                    local_chunks.append(" ".join(sentences[i-overlap:i+chunk_size]))
+                else:
+                    local_chunks.append(" ".join(sentences[i:i+chunk_size]))
+            for i, chunk in enumerate(local_chunks):
+                all_chunks.append(chunk)
+                chunk_metadata.append({"document_id": document["id"], "chunk_index": i, \
+                    "total_chunks": len(local_chunks), "chunk": chunk})
+        self.chunk_embeddings = self.model.encode(all_chunks, show_progress_bar=True)
+        np.save(CACHE_PATH / "chunk_embeddings.npy", self.chunk_embeddings)
+        with (CACHE_PATH / "chunk_metadata.json").open("w") as f:
+            json.dump({"chunks": chunk_metadata, "total_chunks": len(all_chunks)}, f, indent=2)
+        self.chunk_metadata = {"chunks": chunk_metadata, "total_chunks": len(all_chunks)}
+        return self.chunk_embeddings
+
+    def load_or_create_chunk_embeddings(self, documents: list[dict]) -> np.ndarray:
+        self.documents = documents
+        for document in documents:
+            self.document_map[document["id"]] = document
+
+        if (CACHE_PATH / "chunk_embeddings.npy").exists() and (CACHE_PATH / "chunk_metadata.json").exists():
+            self.chunk_embeddings = np.load(CACHE_PATH / "chunk_embeddings.npy", allow_pickle=True)
+            with (CACHE_PATH / "chunk_metadata.json").open("r") as f:
+                self.chunk_metadata = json.load(f)
+            return self.chunk_embeddings
+        return self.build_chunk_embeddings(documents)
+
+    def build(self) -> None:
+        bios = _load_jsonl(BIO_DATA_PATH)
+        stories = _load_jsonl(STORIES_DATA_PATH)
+        documents = []
+        for bio in bios:
+            documents.append({
+                "id": f"bio_{bio['doc_id']}",
+                "content": bio["information"]
+            })
+        for story in stories:
+            documents.append({
+                "id": f"story_{story['doc_id']}",
+                "content": story["information"]
+            })
+        self.load_or_create_chunk_embeddings(documents)
+
+    def load(self) -> None:
+        os.makedirs(CACHE_PATH, exist_ok=True)
+        try:
+            self.chunk_embeddings = np.load(CACHE_PATH / "chunk_embeddings.npy", allow_pickle=True)
+            with (CACHE_PATH / "chunk_metadata.json").open("r") as f:
+                self.chunk_metadata = json.load(f)
+        except FileNotFoundError:
+            print("Chunk embeddings not found. Please build the chunk embeddings first.")
+            exit(1)
+        except Exception as e:
+            raise Exception(f"Failed to load chunk embeddings: {e}")
+    
+    def search_chunks(self, query: str, limit: int = 10):
+        query_embedding = self.generate_embeddings(query)
+        chunk_scores: list[dict] = []
+        for i, chunk_embedding in enumerate(self.chunk_embeddings):
+            score = cosine_similarity(query_embedding, chunk_embedding)
+            chunk_scores.append({
+                "chunk_index": self.chunk_metadata["chunks"][i]["chunk_index"],
+                "document_id": self.chunk_metadata["chunks"][i]["document_id"],
+                "score": score,
+                "metadata": self.chunk_metadata["chunks"][i]
+            })
+        chunk_scores.sort(key=lambda x: x["score"], reverse=True)
+        results: list[dict] = []
+        for chunk_score in chunk_scores[:limit]:
+            results.append({
+                "id": chunk_score["document_id"],
+                "document": chunk_score["metadata"]["chunk"],
+                "score": round(chunk_score["score"], 3),
+                "metadata": chunk_score["metadata"]
+            })
+        return results
 
 
 def cosine_similarity(vec1, vec2):
