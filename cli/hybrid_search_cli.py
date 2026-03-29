@@ -1,6 +1,7 @@
 import argparse
 
-from lib.hybrid_search import HybridSearch, enhance_query
+from lib.hybrid_search import HybridSearch, enhance_query, \
+    individual_rerank, cross_encoder_rerank
 
 
 def main() -> None:
@@ -22,6 +23,11 @@ def main() -> None:
         choices=["spell", "rewrite", "expand"],
         help="Query enhancement method",
     )
+    rrf_search_parser.add_argument(
+        "--rerank-method",
+        type=str,
+        choices=["individual", "cross_encoder"]
+    )
 
     args = parser.parse_args()
 
@@ -41,8 +47,16 @@ def main() -> None:
                 query = enhance_query(args.query, args.enhance)
             else:
                 query = args.query
+            if args.rerank_method:
+                limit = 5 * args.limit
+            else:
+                limit = args.limit
             hybrid_search = HybridSearch()
-            results = hybrid_search.rrf_search(query, args.k, args.limit)
+            results = hybrid_search.rrf_search(query, args.k, limit)
+            if args.rerank_method == "individual":
+                results = individual_rerank(results, query, args.limit)
+            elif args.rerank_method == "cross_encoder":
+                results = cross_encoder_rerank(results, query, args.limit)
             for id, result in results:
                 print("-" * 100)
                 print(f"Doc_id: {id}")

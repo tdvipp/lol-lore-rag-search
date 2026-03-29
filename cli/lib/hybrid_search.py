@@ -4,6 +4,7 @@ from .keyword_search import InvertedIndex
 from .semantic_search import ChunkedSemanticSearch, STORIES_DATA_PATH, BIO_DATA_PATH, _load_jsonl
 import openai
 import dotenv
+from sentence_transformers import CrossEncoder
 
 dotenv.load_dotenv()
 
@@ -159,3 +160,36 @@ User query: "{query}"
     )
     print(f"Enhanced query ({method}): '{query}' -> '{response.output_text}'\n")
     return response.output_text.strip()
+
+
+def individual_rerank(results, query, limit):
+    client = openai.OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    for id, result in results:
+        document = result["document"]
+        prompt = f"""Rate how well this League of Legends lore entry matches the search query.
+
+Query: "{query}"
+Lore entry: {document}
+
+Consider:
+- Direct relevance to the query (champion, region, faction, theme)
+- How well the lore entry addresses what the user is looking for
+
+Rate 0-10 (10 = perfect match).
+Output ONLY the number in your response, no other text or explanation.
+
+Score:"""
+        response = client.responses.create(
+            model="gpt-4o-mini",
+            input=prompt,
+        )
+        result["rrf_score"] = response.output_text.strip()
+    return sorted(results, key=lambda x: x[1]["rrf_score"], reverse=True)[:limit]
+
+def cross_encoder_rerank(results, query, limit):
+    cross_encoder = CrossEncoder("cross-encoder/ms-marco-TinyBERT-L2-v2")
+    for id, result in results:
+        document = result["document"]
+        score = cross_encoder.predict([query, document])
+        result["rrf_score"] = score
+    return sorted(results, key=lambda x: x[1]["rrf_score"], reverse=True)[:limit]
