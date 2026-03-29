@@ -77,7 +77,11 @@ def main():
             results = chunked_semantic_search.search_chunks(args.query, args.limit)
             for result in results:
                 print("-" * 100)
-                print(f"Document: {result['id']}, Similarity: {result['score']}, Content: {result['document']}")
+                print(f"Document: {result['id']}, Chunk Index: {result['chunk_index']}, Similarity: {result['score']}")
+                print(f"Content: {result['document']}")
+                print("=" * 10)
+                print(f"Chunk: {result['chunk']}")
+            print("-" * 100)
 
         case "verify":
             verify_model()

@@ -186,10 +186,18 @@ class ChunkedSemanticSearch(SemanticSearch):
             })
         chunk_scores.sort(key=lambda x: x["score"], reverse=True)
         results: list[dict] = []
-        for chunk_score in chunk_scores[:limit]:
+        seen_document_ids: set[str] = set()
+        for chunk_score in chunk_scores:
+            if len(results) >= limit:
+                break
+            if chunk_score["document_id"] in seen_document_ids:
+                continue
+            seen_document_ids.add(chunk_score["document_id"])
             results.append({
                 "id": chunk_score["document_id"],
-                "document": chunk_score["metadata"]["chunk"],
+                "chunk_index": chunk_score["chunk_index"],
+                "chunk": chunk_score["metadata"]["chunk"],
+                "document": self.document_map[chunk_score["document_id"]]["content"][:100],
                 "score": round(chunk_score["score"], 3),
                 "metadata": chunk_score["metadata"]
             })
